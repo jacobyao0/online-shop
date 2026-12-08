@@ -30,5 +30,22 @@ mysql -u root -p < sql/schema.sql
 ## Roadmap
 
 - [ ] REST 接口（注册 / 下单 / 查询）
-- [ ] 下单扣库存存储过程（事务 + 行级锁防超卖）
+- [x] 下单扣库存存储过程（事务 + 行级锁防超卖）
 - [ ] 测试数据与分析查询
+
+## 存储过程：`place_order`
+
+`sql/procedures.sql` 实现下单业务，已在 MySQL 8 实测通过：
+
+```sql
+CALL place_order(客户CID, 商品MID, 数量, @oid, @msg);
+SELECT @oid, @msg;
+```
+
+要点：
+
+1. `START TRANSACTION` 包住"插订单 → 插明细 → 扣库存"三步，任何异常整体回滚（`EXIT HANDLER`），不会留下半个订单
+2. 读库存用 `SELECT ... FOR UPDATE` 行级锁，并发下单时后来的事务排队等待，**不会超卖**
+3. 库存不足或商品不存在时主动回滚并返回明确信息，不写脏数据
+
+实测结果：库存 10、买 2 件 → 成功、库存变 8；再买 99 件 → 拒绝、库存不变。
